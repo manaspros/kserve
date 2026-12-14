@@ -70,7 +70,7 @@ from kserve.protocol.rest.openai.types import (
     ChatCompletionContentPartTextParam,
     ChatCompletionAssistantMessageParam,
 )
-from kserve.protocol.rest.openai.errors import OpenAIError
+from kserve.protocol.rest.openai.errors import OpenAIError, create_error_response
 from kserve.utils.utils import generate_uuid
 from kserve.constants.constants import LLM_STATS_KEY
 from kserve.metrics import LLMStats
@@ -86,6 +86,10 @@ from .task import (
 from .utils import _get_and_verify_max_len
 
 AnyTokenizer = Union[PreTrainedTokenizer, PreTrainedTokenizerFast]
+
+
+def _invalid_request(message: str) -> OpenAIError:
+    return OpenAIError(create_error_response(message, err_type="invalid_request_error"))
 
 
 class _GenerateRequest(TypedDict):
@@ -418,12 +422,12 @@ class HuggingfaceGenerativeModel(OpenAIChatAdapterModel):  # pylint:disable=c-ex
         Check that only support params have been provided
         """
         if request.frequency_penalty is not None and request.frequency_penalty > 0:
-            raise OpenAIError("'frequency_penalty' is not supported")
+            raise _invalid_request("'frequency_penalty' is not supported")
         if request.n is not None and request.n > 1:
             # TODO: support 'n' by using num
-            raise OpenAIError("'n' > 1 is not supported")
+            raise _invalid_request("'n' > 1 is not supported")
         if request.echo and self.is_encoder_decoder:
-            raise OpenAIError("'echo' is not supported by encoder-decoder models")
+            raise _invalid_request("'echo' is not supported by encoder-decoder models")
 
     def build_generation_config(self, request: CompletionRequest) -> GenerationConfig:
         kwargs = {
@@ -461,7 +465,7 @@ class HuggingfaceGenerativeModel(OpenAIChatAdapterModel):  # pylint:disable=c-ex
                 text = cast(ChatCompletionContentPartTextParam, part)["text"]
                 texts.append(text)
             else:
-                raise OpenAIError(f"Unknown part type: {part_type}")
+                raise _invalid_request(f"Unknown part type: {part_type}")
 
         text_prompt = "\n".join(texts)
         return [ConversationMessage(role=role, content=text_prompt)]
@@ -587,7 +591,7 @@ class HuggingfaceGenerativeModel(OpenAIChatAdapterModel):  # pylint:disable=c-ex
     ) -> Union[AsyncGenerator[str, None], Completion, ErrorResponse]:
         self._log_request(request, raw_request)
         if request.prompt is None:
-            raise OpenAIError("prompt is required")
+            raise _invalid_request("prompt is required")
         stats = LLMStats()
         context = {LLM_STATS_KEY: stats}
         prompt = request.prompt
@@ -610,7 +614,7 @@ class HuggingfaceGenerativeModel(OpenAIChatAdapterModel):  # pylint:disable=c-ex
         if request.max_tokens is None:
             request.max_tokens = self.max_length - num_input_tokens_per_prompt
         if num_input_tokens_per_prompt + request.max_tokens > self.max_length:
-            raise OpenAIError(
+            raise _invalid_request(
                 f"This model's maximum context length is {self.max_length} tokens. "
                 f"However, you requested {request.max_tokens + num_input_tokens_per_prompt} tokens "
                 f"({num_input_tokens_per_prompt} in the messages, "

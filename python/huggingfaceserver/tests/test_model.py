@@ -19,6 +19,7 @@ import json
 from kserve.protocol.rest.openai.types import (
     ChatCompletionRequest,
     CompletionRequest,
+    EmbeddingCompletionRequest,
 )
 from kserve.protocol.rest.openai.errors import OpenAIError
 from transformers import AutoConfig
@@ -219,7 +220,8 @@ async def test_t5_bad_params(t5_model: HuggingfaceGenerativeModel):
     )
     with pytest.raises(OpenAIError) as err_info:
         await t5_model.create_completion(request)
-    assert err_info.value.args[0] == "'echo' is not supported by encoder-decoder models"
+    assert str(err_info.value) == "'echo' is not supported by encoder-decoder models"
+    assert err_info.value.response.error.code == "400"
 
 
 @pytest.mark.asyncio
@@ -234,6 +236,19 @@ async def test_bert(bert_base_model: HuggingfaceEncoderModel):
         headers={},
     )
     assert response == {"predictions": ["paris", "france"]}
+
+
+@pytest.mark.asyncio
+async def test_bert_embedding_rejects_token_list_input(
+    bert_base_model: HuggingfaceEncoderModel,
+):
+    request = EmbeddingCompletionRequest(
+        model="google-bert/bert-base-uncased", input=[[101, 7592, 102]]
+    )
+    with pytest.raises(OpenAIError) as err_info:
+        await bert_base_model.create_embedding(request)
+    assert str(err_info.value) == "'input' as token lists is not supported"
+    assert err_info.value.response.error.code == "501"
 
 
 @pytest.mark.asyncio
@@ -360,6 +375,22 @@ async def test_bloom_completion_max_tokens(bloom_model: HuggingfaceGenerativeMod
         response.choices[0].text
         == "Hello, my dog is cute.\n- Hey, my dog is cute.\n- Hey, my dog is cute.\n- Hey, my dog is cute.\n- Hey, my dog is cute.\n- Hey, my dog is cute.\n- Hey, my dog is cute.\n- Hey, my dog is cute.\n- Hey, my dog is cute.\n- Hey, my dog is cute.\n- Hey, my dog is cute.\n- Hey, my dog is cute.\n- Hey, my dog is cute.\n- Hey,"
     )
+
+
+@pytest.mark.asyncio
+async def test_bloom_completion_exceeds_context_length(
+    bloom_model: HuggingfaceGenerativeModel,
+):
+    request = CompletionRequest(
+        model="bloom-560m",
+        prompt="Hello, my dog is cute",
+        stream=False,
+        max_tokens=1000,
+    )
+    with pytest.raises(OpenAIError) as err_info:
+        await bloom_model.create_completion(request)
+    assert "maximum context length is 512 tokens" in str(err_info.value)
+    assert err_info.value.response.error.code == "400"
 
 
 @pytest.mark.asyncio

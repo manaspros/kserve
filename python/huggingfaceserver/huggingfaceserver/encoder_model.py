@@ -673,6 +673,8 @@ class HuggingfaceEncoderModel(Model, OpenAIEncoderModel):  # pylint:disable=c-ex
                 ),
             )
 
+        except OpenAIError:
+            raise
         except Exception as e:
             raise OpenAIError(f"Error during embedding creation: {e}") from e
 
