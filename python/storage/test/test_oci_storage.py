@@ -366,6 +366,48 @@ def test_oci_uncompressed_tar_layer_extracts(tmp_path):
     assert os.path.isfile(os.path.join(out, "model.txt"))
 
 
+def test_oci_hardlink_in_models_extracts(tmp_path):
+    # Image builders store a second path to the same file as a hardlink whose
+    # target is the full in-image path (models/...), so the target must be
+    # remapped along with the member name.
+    out = str(tmp_path / "out")
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as tar:
+        info = tarfile.TarInfo(name="models")
+        info.type = tarfile.DIRTYPE
+        tar.addfile(info)
+        data = b"weights"
+        info = tarfile.TarInfo(name="models/model.bin")
+        info.size = len(data)
+        tar.addfile(info, io.BytesIO(data))
+        info = tarfile.TarInfo(name="models/alias.bin")
+        info.type = tarfile.LNKTYPE
+        info.linkname = "models/model.bin"
+        tar.addfile(info)
+    layer_bytes = buf.getvalue()
+    manifest = {
+        "mediaType": "application/vnd.oci.image.manifest.v1+json",
+        "layers": [{"digest": "sha256:layer0", "mediaType": _TAR_LAYER}],
+    }
+    client = mock.MagicMock()
+    client.get_manifest.return_value = manifest
+    client.get_blob.side_effect = lambda target, digest, stream=True: (
+        _FakeBlobResponse(layer_bytes)
+    )
+    with (
+        mock.patch("oras.client.OrasClient", return_value=client),
+        mock.patch(
+            "kserve_storage.kserve_storage.os.path.exists",
+            side_effect=_fake_config_exists(False),
+        ),
+        mock.patch("kserve_storage.kserve_storage._login_from_docker_config"),
+    ):
+        Storage._download_oci("oci://registry.io/mymodel:v1", out)
+
+    with open(os.path.join(out, "alias.bin"), "rb") as f:
+        assert f.read() == b"weights"
+
+
 def test_oci_zstd_layer_extracts(tmp_path):
     # A zstd-compressed layer (mediaType ...tar+zstd) is streamed through a
     # zstandard decompressor and then read as an uncompressed tar. A real

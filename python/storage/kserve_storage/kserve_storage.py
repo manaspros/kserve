@@ -1837,6 +1837,10 @@ class Storage(object):
                         if not rel:
                             continue
                         member.name = rel
+                        if member.islnk():
+                            member.linkname = member.linkname.removeprefix(
+                                _OCI_MODELS_PREFIX
+                            )
                         tar.extract(member, path=out_dir, filter="data")
                         extracted_any = True
 
